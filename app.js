@@ -31,6 +31,8 @@ const CATALOGO_INICIAL = {
     ["Ração", "rasão", ""],
   ].map(([nome, alternativos, kg]) => ({ nome, alternativos, kg, ativo: true })),
   medicamentos: [],
+  motivos: [],   // aba Motivos: { nome, medicamentos: [nomes] }
+  usuarios: [],  // aba Usuarios: { nome, iniciais, eu }
   categorias: [
     ["Vacas", "vaca; vc"], ["Vacas com cria", "vaca com cria; vacas c cria; vc com cria"], ["Novilhas", "vaq; vaquilhona; vq"],
     ["Novilhos", "boi; bois"], ["Terneiros", "ternero; terneira"], ["Touros", "boluti; toro; touro"],
@@ -328,12 +330,14 @@ function atualizarStatus() {
 // =====================================================================
 function aplicarAlteracao(cat, a) {
   cat.medicamentos ||= [];
-  const lista = { potreiro: cat.potreiros, mineral: cat.minerais, categoria: cat.categorias, medicamento: cat.medicamentos }[a.tipo];
+  cat.motivos ||= [];
+  const lista = { potreiro: cat.potreiros, mineral: cat.minerais, categoria: cat.categorias, medicamento: cat.medicamentos, motivo: cat.motivos }[a.tipo];
   if (lista) {
     if (!lista.some((i) => mesmoNome(i.nome, a.nome))) {
       const alternativos = a.alternativos || "";
       lista.push(a.tipo === "potreiro"
         ? { nome: a.nome, alternativos, ativo: true, cochos: [null, null], contorno: "" }
+        : a.tipo === "motivo" ? { nome: a.nome, medicamentos: [] }
         : a.tipo === "medicamento" ? { nome: a.nome, alternativos, ativo: true, unidade: a.unidade || "mL", tipo: a.tipoMed || "" }
         : a.tipo === "categoria" ? { nome: a.nome, alternativos, ativo: true, especie: a.especie || "" }
         : { nome: a.nome, alternativos, ativo: true, kg: a.kg || "" });
@@ -455,6 +459,29 @@ function distanciaPotreiro(p) {
 }
 const fmtDist = (d) => (!d ? "" : d.aqui ? "Você está aqui"
   : d.m < 1000 ? `~${Math.max(10, Math.round(d.m / 10) * 10)} m` : `${fmtNum(d.m / 1000, 1)} km`);
+
+// Onde a pessoa está ao salvar (vai só para a planilha). Usa a posição de até 1 minuto atrás;
+// senão espera o GPS por até 4 segundos. Sem sinal ou sem permissão, salva sem o local.
+async function localAoSalvar() {
+  if (navigator.geolocation && !(pos && Date.now() - pos.t < 60_000)) {
+    await Promise.race([
+      new Promise((ok) => navigator.geolocation.getCurrentPosition((p) => {
+        pos = { lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy, t: Date.now() };
+        ok();
+      }, ok, { enableHighAccuracy: true, timeout: 4000, maximumAge: 30000 })),
+      new Promise((ok) => setTimeout(ok, 4000)),
+    ]);
+  }
+  if (!pos || Date.now() - pos.t > 10 * 60_000) return null; // posição velha não vale
+  const cochos = catalogo.potreiros.flatMap((p) => (p.cochos || []).map((c, i) => c && { nome: `${p.nome}, cocho ${i + 1}`, m: distanciaM(pos, c) }))
+    .filter(Boolean).sort((a, b) => a.m - b.m);
+  const c = cochos[0];
+  return {
+    lat: pos.lat, lon: pos.lon, precisao: Math.round(pos.acc),
+    potreiro: catalogo.potreiros.filter((p) => lerContorno(p.contorno).some((poli) => dentroDoPoligono(pos, poli))).map((p) => p.nome).join(", "),
+    cocho: c ? `${c.nome} (${c.m < 1000 ? `${Math.round(c.m)} m` : `${fmtNum(c.m / 1000, 1)} km`})` : "",
+  };
+}
 
 // =====================================================================
 // Lotação e mineral: o que já se sabe de cada potreiro
@@ -718,8 +745,8 @@ async function gravarCaptura() {
 // =====================================================================
 // Caixa de seleção com filtro (categoria e mineral)
 // =====================================================================
-const listaDoTipo = (tipo) => (tipo === "categoria" ? catalogo.categorias : tipo === "medicamento" ? (catalogo.medicamentos ||= []) : catalogo.minerais);
-const NOME_TIPO = { categoria: "categoria", mineral: "mineral", medicamento: "medicamento" };
+const listaDoTipo = (tipo) => (tipo === "motivo" ? (catalogo.motivos ||= []) : tipo === "categoria" ? catalogo.categorias : tipo === "medicamento" ? (catalogo.medicamentos ||= []) : catalogo.minerais);
+const NOME_TIPO = { categoria: "categoria", mineral: "mineral", medicamento: "medicamento", motivo: "motivo" };
 const unidadeDe = (med) => acharItem(catalogo.medicamentos || [], med)?.unidade || "mL";
 
 // Espécie da categoria pela aba Categorias ("Bov" → Bovinos, "Ovino" → Ovinos)
@@ -738,7 +765,7 @@ function combo(tipo, valor = "") {
   const d = document.createElement("div");
   d.className = "combo";
   d.dataset.tipo = tipo;
-  d.innerHTML = `<input type="text" class="combo-in" placeholder="${{ categoria: "Categoria", mineral: "Mineral", medicamento: "Medicamento" }[tipo]}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done">`;
+  d.innerHTML = `<input type="text" class="combo-in" placeholder="${{ categoria: "Categoria", mineral: "Mineral", medicamento: "Medicamento", motivo: "Ex.: bicheira, tristeza" }[tipo]}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done">`;
   d.firstChild.value = valor;
   return d;
 }
@@ -776,6 +803,8 @@ function fecharCombos(exceto) {
 function acertarCombo(inp) {
   const achado = inp.value.trim() && acharItem(listaDoTipo(inp.parentElement.dataset.tipo), inp.value);
   if (achado) inp.value = achado.nome;
+  // Motivo fora da lista também vale (só não traz medicamentos)
+  if (inp.parentElement.dataset.tipo === "motivo") { aplicarMotivo(inp.closest(".med-animal")); return; }
   inp.classList.toggle("erro", !!inp.value.trim() && !achado);
 }
 
@@ -786,6 +815,11 @@ async function adicionarItem(tipo, nome) {
   nome = limparNome(nome);
   const existe = acharItem(listaDoTipo(tipo), nome);
   if (existe) return existe.nome;
+  if (tipo === "motivo") {
+    await registrarAlteracao({ tipo, nome });
+    toast(`Motivo “${nome}” adicionado. Os medicamentos dele são informados na aba Motivos da planilha.`, 5000);
+    return nome;
+  }
   return abrirNovoItem(tipo, nome);
 }
 
@@ -1027,7 +1061,9 @@ const somaCats = (lista) => {
 function vistosDaLotacao(lot) {
   const m = somaCats(lot.animais);
   (lot.faltando || []).forEach((f) => { m[f.categoria] = Math.max(0, (m[f.categoria] || 0) - Number(f.qtd || 0)); });
-  return (lot.animais || []).filter((a) => m[a.categoria] > 0).map((a) => ({ categoria: a.categoria, qtd: m[a.categoria] }))
+  // Categoria com todos faltando vem com 0: se voltaram, é só trocar o número
+  const falta = somaCats(lot.faltando);
+  return (lot.animais || []).filter((a) => m[a.categoria] > 0 || falta[a.categoria]).map((a) => ({ categoria: a.categoria, qtd: m[a.categoria] }))
     .filter((a, i, arr) => arr.findIndex((x) => x.categoria === a.categoria) === i);
 }
 
@@ -1396,7 +1432,7 @@ function lerLinhas(qual) {
     const item = nomeDigitado && acharItem(listaDoTipo(qual === "animais" ? "categoria" : "mineral"), nomeDigitado);
     // Mineral sugerido que não precisou repor: sacos em branco ou zero, a linha é ignorada
     if (qual === "mineral" && item && (!qInp.value.trim() || q === 0)) { qInp.classList.remove("erro"); cInp.classList.remove("erro"); return; }
-    const qOk = qInp.value.trim() && q > 0 && (qual !== "animais" || Number.isInteger(q));
+    const qOk = qInp.value.trim() && (qual === "animais" ? q >= 0 : q > 0) && (qual !== "animais" || Number.isInteger(q));
     qInp.classList.toggle("erro", !qOk);
     cInp.classList.toggle("erro", !item);
     if (!qOk || !item) { erro ||= !item ? cInp : qInp; return; }
@@ -1553,24 +1589,83 @@ function linhaMed(m = {}) {
   return d;
 }
 
-function cartaoAnimalMed(a = {}) {
+// Animais específicos: um cartão por motivo. O motivo traz os medicamentos da aba Motivos;
+// só entram os que receberem dose. Depois, quantos animais foram tratados e os brincos (opcional).
+const MAX_TRATADOS = 100;
+function cartaoMotivo(g = {}) {
   const d = document.createElement("div");
   d.className = "med-animal";
   d.innerHTML = `<div class="med-animal-cab">
-      <label class="mini"><span>Brinco</span><span class="brinco-campo">
-        <input type="text" class="brinco" placeholder="Opcional" autocomplete="off" autocapitalize="characters" inputmode="${tecladoBrinco}">
-        <button type="button" class="btn-teclado" data-teclado aria-label="Trocar teclado">${tecladoBrinco === "numeric" ? "ABC" : "123"}</button></span></label>
-      <button type="button" class="btn-x" data-remover-animal aria-label="Remover animal">×</button>
+      <div class="mini"><span>Motivo</span><span></span></div>
+      <button type="button" class="btn-x" data-remover-animal aria-label="Remover motivo">×</button>
     </div>
-    <label class="mini"><span>Motivo</span><input type="text" class="motivo" placeholder="Ex.: bicheira, pneumonia" autocomplete="off"></label>
-    <div class="med-cab"><span>Dose</span><span>Medicamento</span></div>
-    <div class="linhas linhas-med"></div>
-    <div class="linha-acoes"><button type="button" class="btn-mais btn-mais-s" data-add-med aria-label="Adicionar medicamento">+</button>
-      <span class="muted-s">Outro medicamento para este animal</span></div>`;
-  d.querySelector(".brinco").value = a.brinco || "";
-  d.querySelector(".motivo").value = a.motivo || "";
-  (a.itens?.length ? a.itens : [{}]).forEach((m) => d.querySelector(".linhas-med").appendChild(linhaMed(m)));
+    <div class="med-corpo" hidden>
+      <div class="med-cab"><span>Dose</span><span>Medicamento</span></div>
+      <div class="linhas linhas-med"></div>
+      <div class="linha-acoes"><button type="button" class="btn-mais btn-mais-s" data-add-med aria-label="Adicionar medicamento">+</button>
+        <span class="muted-s">Outro medicamento (sem dose não é registrado)</span></div>
+      <div class="med-trat"><span>Animais tratados</span>
+        <div class="passo"><button type="button" data-passo="-1" aria-label="Menos um animal">−</button>
+          <input type="text" class="n-trat" inputmode="numeric" aria-label="Animais tratados" autocomplete="off">
+          <button type="button" data-passo="1" aria-label="Mais um animal">+</button></div></div>
+      <div class="med-brincos-cab"><span>Brincos <small>(opcional)</small></span>
+        <button type="button" class="btn-teclado" data-teclado aria-label="Trocar teclado">${tecladoBrinco === "numeric" ? "ABC" : "123"}</button></div>
+      <div class="med-brincos"></div>
+    </div>`;
+  $(".mini", d).replaceChild(combo("motivo", g.motivo || ""), $(".mini", d).children[1]);
+  (g.itens || []).forEach((m) => $(".linhas-med", d).appendChild(linhaMed(m)));
+  $(".n-trat", d).value = g.n || 1;
+  d._brincos = [...(g.brincos || [])];
+  desenharBrincos(d);
+  if (g.n) aplicarMotivo(d);
   return d;
+}
+
+// Um campo de brinco por animal tratado (o que já foi digitado não se perde se o número mudar)
+function desenharBrincos(card) {
+  const box = $(".med-brincos", card);
+  $$(".brinco", box).forEach((i, n) => { card._brincos[n] = i.value; });
+  const n = Math.min(MAX_TRATADOS, Math.max(0, Math.floor(numero($(".n-trat", card).value) || 0)));
+  while (box.children.length > n) box.lastChild.remove();
+  while (box.children.length < n) {
+    const i = Object.assign(document.createElement("input"), { type: "text", className: "brinco", autocomplete: "off", placeholder: `${box.children.length + 1}º` });
+    i.setAttribute("autocapitalize", "characters");
+    i.setAttribute("inputmode", tecladoBrinco);
+    i.setAttribute("aria-label", `Brinco do ${box.children.length + 1}º animal`);
+    i.value = card._brincos[box.children.length] || "";
+    box.appendChild(i);
+  }
+}
+
+// Motivo escolhido: mostra os medicamentos dele, mantendo os que já têm dose
+function aplicarMotivo(card) {
+  if (!card) return;
+  const nome = $(".med-animal-cab .combo-in", card).value.trim();
+  $(".med-corpo", card).hidden = !nome;
+  if (!nome || card.dataset.motivo === norm(nome)) return;
+  card.dataset.motivo = norm(nome);
+  const box = $(".linhas-med", card);
+  $$(".linha-med", box).forEach((l) => { if (!$(".dose", l).value.trim()) l.remove(); });
+  const usados = $$(".combo-in", box).map((i) => i.value);
+  const doMotivo = (acharItem(catalogo.motivos || [], nome)?.medicamentos || [])
+    .map((m) => acharItem(catalogo.medicamentos || [], m) || { nome: m });
+  doMotivo.filter((m) => m.ativo !== false && !usados.some((u) => mesmoNome(u, m.nome)))
+    .forEach((m) => box.appendChild(linhaMed({ medicamento: m.nome })));
+  if (!box.children.length) box.appendChild(linhaMed());
+}
+
+// Junta os animais que receberam o mesmo tratamento pelo mesmo motivo
+// (na planilha cada animal continua separado, como nos registros antigos)
+function porMotivo(animais) {
+  const grupos = new Map();
+  (animais || []).forEach((a) => {
+    const k = JSON.stringify([norm(a.motivo), (a.itens || []).map((m) => [m.medicamento, m.dose])]);
+    if (!grupos.has(k)) grupos.set(k, { motivo: a.motivo || "", itens: a.itens || [], n: 0, brincos: [] });
+    const g = grupos.get(k);
+    g.n++;
+    if (a.brinco) g.brincos.push(a.brinco);
+  });
+  return [...grupos.values()];
 }
 
 // Categorias do lote: as conferidas agora no bloco 2 ou, sem elas, as da última lotação
@@ -1669,7 +1764,7 @@ function prepararMed() {
   mudarOpcaoMed(medOpcao);
   if (!$("#linhas-med-lote").children.length) $("#linhas-med-lote").appendChild(novoItemLote());
   atualizarCatsMed();
-  if (!$("#lista-med-animais").children.length) $("#lista-med-animais").appendChild(cartaoAnimalMed());
+  if (!$("#lista-med-animais").children.length) $("#lista-med-animais").appendChild(cartaoMotivo());
   const lot = potSel ? estadoPotreiros().get(norm(potSel))?.lotacao : null;
   $("#dica-med").textContent = lot?.lotacao === "conferida"
     ? `Lote: ${txtEspecies(lot)} (lotação de ${fmtData(lot.data)}). Se conferir os animais acima, vale a contagem nova.`
@@ -1691,7 +1786,7 @@ function preencherMed(med) {
   $("#linhas-med-lote").innerHTML = "";
   $("#lista-med-animais").innerHTML = "";
   if (!med) { ligarBloco("med", false); return; }
-  if (med.modo === "animais") (med.animais || []).forEach((a) => $("#lista-med-animais").appendChild(cartaoAnimalMed(a)));
+  if (med.modo === "animais") porMotivo(med.animais).forEach((g) => $("#lista-med-animais").appendChild(cartaoMotivo(g)));
   else if (medOpcao === "B") (med.itens || []).forEach((m) => $("#linhas-med-lote").appendChild(itemMedCat(m)));
   else {
     // Opção A: junta os medicamentos que foram para as mesmas categorias
@@ -1708,13 +1803,14 @@ function preencherMed(med) {
 }
 
 // Lê as linhas de dose + medicamento de um contêiner (linhas em branco são ignoradas)
-function lerItensMed(box) {
+// semDoseIgnora: medicamento sugerido que ficou sem dose não foi usado
+function lerItensMed(box, semDoseIgnora = false) {
   const itens = [];
   let erro = null;
   $$(".linha-med", box).forEach((l) => {
     const dInp = l.querySelector(".dose");
     const cInp = l.querySelector(".combo-in");
-    if (!dInp.value.trim() && !cInp.value.trim()) return;
+    if (!dInp.value.trim() && (semDoseIgnora || !cInp.value.trim())) { cInp.classList.remove("erro"); return; }
     const dose = numero(dInp.value);
     const item = cInp.value.trim() && acharItem(listaDoTipo("medicamento"), cInp.value);
     const ok = dInp.value.trim() && dose > 0;
@@ -1754,25 +1850,46 @@ function lerMed(qtdConferida) {
   }
   const animais = [];
   for (const c of $$("#lista-med-animais .med-animal")) {
-    const bInp = c.querySelector(".brinco");
-    const brinco = bInp.value.trim().toUpperCase();
-    const motivo = c.querySelector(".motivo").value.trim();
-    const r = lerItensMed(c);
-    if (!brinco && !motivo && !r.itens.length && !r.erro) continue; // cartão em branco
+    const mInp = $(".med-animal-cab .combo-in", c);
+    const motivo = limparNome(mInp.value);
+    const r = lerItensMed(c.querySelector(".linhas-med"), true);
+    if (!motivo && !r.itens.length && !r.erro) continue; // cartão em branco
+    if (!motivo) return { erro: mInp, msg: "Informe o motivo do tratamento." };
+    $(".med-corpo", c).hidden = false;
     if (r.erro) return { erro: r.erro, msg: msgItens };
-    if (!r.itens.length) return { erro: c.querySelector(".dose"), msg: `Informe a dose e o medicamento${brinco ? ` do brinco ${brinco}` : " do animal"}.` };
-    animais.push({ brinco, motivo, itens: r.itens });
+    if (!r.itens.length) return { erro: c.querySelector(".dose") || mInp, msg: `Informe a dose de pelo menos um medicamento (${motivo}).` };
+    const nInp = $(".n-trat", c);
+    const n = numero(nInp.value);
+    if (!(n >= 1 && n <= MAX_TRATADOS && Number.isInteger(n))) return { erro: nInp, msg: `Informe quantos animais foram tratados (de 1 a ${MAX_TRATADOS}).` };
+    const campos = $$(".brinco", c);
+    const brincos = campos.map((i) => i.value.trim().toUpperCase());
+    const rep = brincos.findIndex((b, i) => b && brincos.indexOf(b) < i);
+    if (rep >= 0) return { erro: campos[rep], msg: `O brinco ${brincos[rep]} está repetido.` };
+    // Os com brinco primeiro; um item por animal
+    [...brincos.filter(Boolean), ...brincos.filter((b) => !b)].forEach((brinco) => animais.push({ brinco, motivo, itens: r.itens }));
   }
-  if (!animais.length) return { erro: $("#lista-med-animais .dose"), msg: "Informe a dose e o medicamento (ou desligue “Medicamentos”)." };
+  if (!animais.length) return { erro: $("#lista-med-animais .combo-in"), msg: "Informe o motivo e os medicamentos (ou desligue “Medicamentos”)." };
+  // Uma célula da planilha aceita até 50 mil caracteres
+  if (JSON.stringify(animais).length > 45000) return { erro: $("#lista-med-animais .n-trat"), msg: "Muitos animais numa recorrida só: divida em dois registros." };
   return { med: { modo: "animais", animais } };
 }
 
-const txtItensMed = (itens) => (itens || []).map((m) => `${fmtDose(m.dose)} ${unidadeDe(m.medicamento)} ${m.medicamento}`).join(" + ");
-function txtMed(med) {
-  if (med.modo === "animais") return (med.animais || []).map((a) => `${a.brinco ? `Brinco ${a.brinco}` : "Animal sem brinco"}: ${txtItensMed(a.itens)}${a.motivo ? ` (${a.motivo})` : ""}`).join(" · ");
-  const parte = (med.itens || []).filter((m) => m.categorias?.length);
-  if (!parte.length) return `Lote${med.qtd ? ` (${fmtNum(med.qtd)} animais)` : ""}: ${txtItensMed(med.itens)}`;
-  return (med.itens || []).map((m) => `${txtItensMed([m])} → ${m.categorias?.length ? m.categorias.join(", ") : "todo o lote"}${m.categorias?.length && m.qtd ? ` (${fmtNum(m.qtd)})` : ""}`).join(" · ");
+// Medicação no cartão: uma linha por grupo, primeiro quem recebeu e depois os medicamentos
+function htmlMed(med) {
+  const itens = (l) => l.map((m) => `${fmtDose(m.dose)} ${unidadeDe(m.medicamento)} ${m.medicamento}`).join(" · ");
+  const linha = (tit, l, extra = "") => `<div class="reg-med"><b>${esc(tit)}:</b> ${esc(itens(l))}${extra ? ` <small>${esc(extra)}</small>` : ""}</div>`;
+  if (med.modo === "animais") {
+    return porMotivo(med.animais).map((g) => linha(`${g.motivo || "Sem motivo"} (${fmtNum(g.n)} ${g.n > 1 ? "animais" : "animal"})`, g.itens,
+      g.brincos.length ? `brinco${g.brincos.length > 1 ? "s" : ""} ${g.brincos.join(", ")}${g.n > g.brincos.length ? ` + ${g.n - g.brincos.length} sem brinco` : ""}` : "")).join("");
+  }
+  const grupos = new Map();
+  (med.itens || []).forEach((m) => {
+    const cats = m.categorias?.length ? m.categorias : null;
+    const k = cats ? cats.map(norm).sort().join("|") : "";
+    if (!grupos.has(k)) grupos.set(k, { tit: cats ? cats.join(", ") : "Todo o lote", qtd: cats ? m.qtd : med.qtd, itens: [] });
+    grupos.get(k).itens.push(m);
+  });
+  return [...grupos.values()].map((g) => linha(g.tit + (g.qtd ? ` (${fmtNum(g.qtd)})` : ""), g.itens)).join("");
 }
 
 // =====================================================================
@@ -1834,6 +1951,10 @@ function editar(id) {
   // Medicação sem potreiro: os animais conferidos ficaram guardados na medicação
   const animaisMed = !r.potreiro && !r.lotacao ? r.medicacao?.lote || [] : [];
   (animaisMed.length ? animaisMed : r.contados?.length ? r.contados : r.animais || []).forEach((a) => $("#linhas-animais").appendChild(linhaAnimal(a)));
+  // Registros antigos não guardavam a categoria com 0 (todos faltando)
+  if (r.contados?.length) (r.faltando || []).forEach((f) => {
+    if (!r.contados.some((c) => c.categoria === f.categoria)) $("#linhas-animais").appendChild(linhaAnimal({ categoria: f.categoria, qtd: 0 }));
+  });
   restaurarDif(r);
   (r.minerais || []).forEach((m) => $("#linhas-mineral").appendChild(linhaMineral(m)));
   marcarVazio(r.lotacao === "vazio");
@@ -1961,6 +2082,7 @@ function recorridaDaTransferencia(rec, t, id, agora) {
     minerais: [], tem_mineral: false, medicacao: null,
     obs: `Lotação atualizada pela recorrida de ${rec.potreiro}: animais ${recebe ? "vindos de lá" : "levados para lá"}.`,
     origem: { potreiro: rec.potreiro, recorrida_id: rec.id },
+    ...(rec.local ? { local: rec.local } : {}),
     registrado_por: rec.registrado_por, criado_em: agora, atualizado_em: agora, excluido: false, _pendente: true,
   };
 }
@@ -2023,7 +2145,7 @@ async function salvar(ev) {
     const r = lerLinhas("animais");
     if (r.erro) return falha("Confira as linhas de animais: quantidade inteira e categoria da lista.", r.erro);
     if (!r.itens.length) return falha("Informe os animais ou toque em “Potreiro vazio”.");
-    animais = r.itens;
+    animais = r.itens; // pode ter categoria com 0 (todos faltando)
   }
   // Diferença com a lotação anterior: movimentações e lotação de referência
   const contados = animais;
@@ -2043,6 +2165,8 @@ async function salvar(ev) {
       lotacao = animais.length ? "conferida" : "vazio";
     }
   }
+  if (animais === contados) animais = contados.filter((a) => a.qtd > 0);
+  if (comAnimais && !vazio && !animais.length && lotacao === "conferida") return falha("Informe os animais ou toque em “Potreiro vazio”.");
   let minerais = [];
   if (comMineral) {
     const r = lerLinhas("mineral");
@@ -2071,8 +2195,16 @@ async function salvar(ev) {
     }
   }
 
-  const agora = new Date().toISOString();
   const antigo = editId ? registros.find((r) => r.id === editId) : null;
+  // O local é o do primeiro salvamento: a edição não muda
+  let local = antigo?.local;
+  if (!antigo) {
+    form().inert = true;
+    $("#btn-salvar").textContent = "Salvando…";
+    try { local = await localAoSalvar(); }
+    finally { form().inert = false; $("#btn-salvar").textContent = "Salvar recorrida"; }
+  }
+  const agora = new Date().toISOString();
 
   // Transferências: prévia da lotação dos outros potreiros e confirmação
   let transf = [];
@@ -2098,6 +2230,7 @@ async function salvar(ev) {
     tem_mineral: semPot ? false : temMineral,
     medicacao,
     obs: campo("obs").value.trim(),
+    ...(local ? { local } : {}),
     registrado_por: antigo?.registrado_por || usuario?.email || "demo",
     criado_em: antigo?.criado_em || agora,
     atualizado_em: agora,
@@ -2122,6 +2255,21 @@ async function salvar(ev) {
 // =====================================================================
 // Listas (últimas recorridas e consulta)
 // =====================================================================
+// Ícone com as iniciais de quem registrou (aba Usuarios), uma cor por usuário
+const CORES_USUARIO = ["#8a4b26", "#2f5b8a", "#3d7a45", "#8e3b6e", "#b06a00", "#4d4a9c", "#1f7a7a", "#a83a32", "#6b6420", "#59636e"];
+function iconeQuem(r) {
+  const us = catalogo.usuarios || [];
+  // Ainda não enviado: o app grava o e-mail; é sempre a própria pessoa
+  const local = !!usuario?.email && r.registrado_por === usuario.email;
+  const i = us.findIndex((u) => (local ? u.eu : mesmoNome(u.nome, quem(r.registrado_por)) || mesmoNome(u.nome, r.registrado_por)));
+  const nome = us[i]?.nome || (local && usuario.nome) || quem(r.registrado_por);
+  if (!nome) return "";
+  const p = nome.split(/[\s._-]+/).filter(Boolean);
+  const ini = us[i]?.iniciais || (p.length > 1 ? p[0][0] + p[p.length - 1][0] : nome.slice(0, 2)).toUpperCase();
+  const n = i >= 0 ? i : [...norm(nome)].reduce((s, c) => s + c.charCodeAt(0), 0);
+  return `<span class="quem-ini" style="background:${CORES_USUARIO[n % CORES_USUARIO.length]}" role="img" title="Registrado por ${esc(nome)}" aria-label="Registrado por ${esc(nome)}">${esc(ini)}</span>`;
+}
+
 function cartao(r) {
   const [a, m, d] = (r.data || "--").split("-");
   const badges = [
@@ -2147,12 +2295,12 @@ function cartao(r) {
           r.lotacao === "conferida" && r.faltando?.length ? `<span class="txt-falta">${txtVoltaram(r) ? "ainda faltam " : ""}${esc(txtFaltando(r))}</span>` : "",
         ].filter(Boolean).join(" · ")}</div>` : ""}
         ${r.minerais?.length ? `<div class="reg-linha"><i>Mineral</i>${esc(txtMinerais(r))}</div>` : ""}
-        ${r.medicacao ? `<div class="reg-linha"><i>Medicamentos</i>${esc(txtMed(r.medicacao))}</div>` : ""}
+        ${r.medicacao ? `<div class="reg-linha"><i>Medicamentos</i>${htmlMed(r.medicacao)}</div>` : ""}
         ${fs.length ? `<div class="reg-linha"><i>Falta no depósito</i>${fs.map((f) => esc(f.mineral) + (f.reposto_em ? " (reposto)" : "")).join(" · ")}</div>` : ""}
         ${r.obs ? `<div class="reg-obs">${esc(r.obs)}</div>` : ""}
       </div>
       <div class="reg-dir">
-        <span class="estado ${r._pendente ? "pend" : ""}">${r._pendente ? "⏳ aguardando envio" : "✓ sincronizado"}</span>
+        <span class="estado ${r._pendente ? "pend" : ""}">${r._pendente ? "⏳ aguardando envio" : "✓ sincronizado"}${iconeQuem(r)}</span>
         <div class="btns">
           <button class="btn-light" data-editar="${r.id}">Editar</button>
           <button class="btn-light perigo" data-excluir="${r.id}">Excluir</button>
@@ -2565,7 +2713,8 @@ function ligarEventos() {
   // Animais do bloco 2 mudaram: atualiza as categorias do bloco 5
   $("#linhas-animais").addEventListener("focusout", () => { if (blocoLigado("med")) setTimeout(atualizarCatsMed, 0); });
   $("#linhas-animais").addEventListener("click", () => { if (blocoLigado("med")) setTimeout(atualizarCatsMed, 0); });
-  $("#add-med-animal").addEventListener("click", () => { const c = cartaoAnimalMed(); $("#lista-med-animais").appendChild(c); c.querySelector(".brinco").focus(); });
+  $("#add-med-animal").addEventListener("click", () => { const c = cartaoMotivo(); $("#lista-med-animais").appendChild(c); c.querySelector(".combo-in").focus(); });
+  $("#lista-med-animais").addEventListener("input", (e) => { if (e.target.matches(".n-trat")) desenharBrincos(e.target.closest(".med-animal")); });
   $("#lista-med-animais").addEventListener("click", (e) => {
     // Troca o teclado do brinco entre números e letras (reabre o teclado já trocado)
     const tec = e.target.closest("[data-teclado]");
@@ -2574,7 +2723,8 @@ function ligarEventos() {
       tecladoBrinco = tecladoBrinco === "numeric" ? "text" : "numeric";
       $$("#lista-med-animais .brinco").forEach((i) => i.setAttribute("inputmode", tecladoBrinco));
       $$("#lista-med-animais [data-teclado]").forEach((b) => { b.textContent = tecladoBrinco === "numeric" ? "ABC" : "123"; });
-      const inp = tec.parentElement.querySelector(".brinco");
+      const inp = tec.closest(".med-animal").querySelector(".brinco");
+      if (!inp) return;
       inp.blur();
       setTimeout(() => inp.focus(), 60);
       return;
@@ -2600,7 +2750,10 @@ function ligarEventos() {
     const rem = e.target.closest("[data-remover]");
     if (rem) { (rem.closest(".med-item") || rem.closest(".linha")).remove(); return; }
     const p = e.target.closest("[data-passo]");
-    if (p) passo(p);
+    if (p) {
+      passo(p);
+      if (p.closest(".med-trat")) desenharBrincos(p.closest(".med-animal"));
+    }
   });
 
   // Caixas de seleção com filtro
@@ -2635,6 +2788,7 @@ function ligarEventos() {
     inp.value = valor;
     inp.classList.remove("erro");
     inp.blur();
+    if (tipo === "motivo") aplicarMotivo(inp.closest(".med-animal"));
     if (inp.closest("#falta-combo")) adicionarFaltaDoCombo(inp);
     if (inp.closest("#linhas-animais")) agendarDif();
   });

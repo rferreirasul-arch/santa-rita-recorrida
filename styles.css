@@ -267,6 +267,21 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--p
 .btn-teclado { min-width: 52px; border: 1px solid var(--line); background: #fff; color: var(--ink); border-radius: 10px; font-weight: 700; font-size: .8rem; letter-spacing: .04em; }
 .med-animal .brinco { font-weight: 700; }
 .med-animal .linha-acoes { margin-top: 2px; }
+.med-corpo { display: flex; flex-direction: column; gap: 8px; }
+.med-corpo[hidden] { display: none; }
+.med-trat { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 4px; padding-top: 10px; border-top: 1px dashed var(--line); font-weight: 600; }
+.med-trat .passo { width: 150px; }
+.med-trat input { text-align: center; font-weight: 700; }
+.med-brincos-cab { display: flex; align-items: center; justify-content: space-between; font-size: .85rem; color: var(--muted); font-weight: 700; }
+.med-brincos-cab small { font-weight: 400; }
+.med-brincos-cab .btn-teclado { min-height: 32px; }
+.med-brincos { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 6px; }
+.med-brincos input { min-width: 0; }
+.reg-med { margin-top: 3px; }
+.reg-med b { font-weight: 600; }
+.reg-med small { color: var(--muted); }
+.quem-ini { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 4px; margin-left: 8px;
+  border-radius: 999px; color: #fff; font-size: .62rem; font-weight: 700; letter-spacing: .02em; vertical-align: middle; opacity: .85; }
 .btn-mais.btn-mais-s { width: 36px; height: 36px; font-size: 1.3rem; }
 @media (max-width: 420px) {
   .chave-com-tem .espaco-tem { width: 100px; }

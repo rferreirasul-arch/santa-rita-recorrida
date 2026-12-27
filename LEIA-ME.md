@@ -37,6 +37,15 @@ criadas sozinhas conforme aparecem. Isso facilita tabela dinâmica. Lotação: `
 
 **Medicamentos**: nome, nomes alternativos, unidade da dose, Ativo e **Tipo** (Vermífugo, Carrapaticida, Endectocida…;
 dá para digitar outro ou mais de um separado por vírgula). O Tipo alimenta a sanidade do Painel.
+**Motivos**: um motivo por coluna (nome na linha 1) e, embaixo, os medicamentos usados para ele. No app, em
+"Animal(is) específico(s)", a pessoa escolhe o motivo e já aparecem esses medicamentos; só são registrados os que
+receberem dose. Depois informa quantos animais foram tratados e, se quiser, os brincos. A aba é criada sozinha com os
+motivos já lançados. Motivo novo incluído pelo app vira uma coluna, para completar os medicamentos na planilha.
+**Usuarios**: a coluna **Iniciais** (até 3 letras) aparece no app num ícone ao lado de "sincronizado", nos
+Registros. A cor segue a ordem das linhas da aba.
+**Local do registro**: no fim da aba Recorridas, quatro colunas dizem onde a pessoa estava ao salvar: coordenadas,
+precisão, potreiro (se estava dentro de um contorno) e cocho mais próximo com a distância. Só aparecem na planilha.
+Ficam em branco sem GPS ou sem permissão; editar a recorrida não muda o local.
 **Medicações**: montada pelo servidor a partir das recorridas (não editar). Uma linha por medicamento, com as
 categorias que receberam, a quantidade de animais, a dose por animal e o **total aplicado** (dose × animais).
 **Movimentações**: montada pelo servidor (não editar). Ao conferir os animais, o app compara a contagem com a
@@ -44,6 +53,7 @@ lotação anterior e, quando há diferença, pergunta o motivo por categoria: fa
 opcionais), venda/saída, mudança de categoria, nascimento, entrada, animais de outro potreiro ou contagem
 anterior errada (diferença sem motivo também conta assim). A lotação de referência (colunas "Animais: ...")
 é a contagem + os faltando − os de outro potreiro. Os faltando aparecem na recorrida seguinte do potreiro
+(a categoria com todos faltando continua na lista com 0)
 (voltaram, ainda faltam, encontrado morto ou não vão voltar), na aba Lotação (cartão "Com falta") e na
 seção "Animais faltando" do Painel.
 **Transferência entre potreiros**: no quadro de diferença, "Transferência" (saíram) ou "Vieram (transferência)"
