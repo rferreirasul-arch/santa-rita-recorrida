@@ -1000,8 +1000,8 @@ function marcarVazio(v) {
   agendarDif();
 }
 
-// Pré-preenche com a última recorrida do potreiro (continua editável)
-function preencherPeloHistorico(lot, min) {
+// Pré-preenche os animais com a lotação informada (continua editável)
+function preencherAnimais(lot) {
   $("#linhas-animais").innerHTML = "";
   marcarVazio(false);
   $("#linhas-animais").innerHTML = "";
@@ -1013,6 +1013,21 @@ function preencherPeloHistorico(lot, min) {
     $("#linhas-animais").appendChild(linhaAnimal());
     $("#dica-animais").textContent = lot?.lotacao === "vazio" ? `Na recorrida de ${fmtData(lot.data)} o potreiro estava vazio.` : "";
   }
+  agendarDif();
+}
+
+// Na edição de uma recorrida salva sem conferir os animais, ligar o bloco 2 traz a lotação anterior,
+// como numa recorrida nova. Não mexe no que já foi preenchido.
+function sugerirAnimaisNaEdicao() {
+  if (!editId || !potSel || vazio || !blocoLigado("animais")) return;
+  if ($$("#linhas-animais .linha-animal input").some((i) => i.value.trim())) return;
+  preencherAnimais(anteriorLotacao());
+  if (blocoLigado("med")) atualizarCatsMed();
+}
+
+// Pré-preenche com a última recorrida do potreiro (continua editável)
+function preencherPeloHistorico(lot, min) {
+  preencherAnimais(lot);
   $("#linhas-mineral").innerHTML = "";
   const recentes = mineraisRecentes(potSel, min);
   if (recentes.length) {
@@ -1023,7 +1038,6 @@ function preencherPeloHistorico(lot, min) {
     $("#linhas-mineral").appendChild(linhaMineral());
     $("#dica-mineral").textContent = "";
   }
-  agendarDif();
 }
 
 // =====================================================================
@@ -2733,6 +2747,7 @@ function ligarEventos() {
     const ligar = !blocoLigado("animais");
     if (!ligar && vazio) marcarVazio(false);
     ligarBloco("animais", ligar);
+    sugerirAnimaisNaEdicao();
   });
   $("#chave-mineral").addEventListener("click", () => ligarBloco("mineral", !blocoLigado("mineral")));
   $("#btn-tem").addEventListener("click", () => marcarTemMineral(!temMineral));
@@ -2778,7 +2793,7 @@ function ligarEventos() {
   $("#add-mineral").addEventListener("click", () => { const l = linhaMineral(); $("#linhas-mineral").appendChild(l); l.querySelector(".combo-in").focus(); });
   // "Vazio" ao lado da chave: liga o bloco de animais já marcado como vazio
   $("#btn-vazio").addEventListener("click", () => {
-    if (vazio) { marcarVazio(false); return; }
+    if (vazio) { marcarVazio(false); sugerirAnimaisNaEdicao(); return; }
     marcarVazio(true);
     ligarBloco("animais", true);
   });
