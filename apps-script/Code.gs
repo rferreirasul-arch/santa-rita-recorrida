@@ -706,7 +706,7 @@ function abaMotivos_() {
   const usados = {};
   const ordem = [];
   (cab.length ? lerRegistros_(reg, cab).lista : []).forEach((r) => {
-    if (r.excluido || !r.medicacao || r.medicacao.modo !== "animais") return;
+    if (r.excluido || !r.medicacao) return;
     (r.medicacao.animais || []).forEach((a) => {
       const nome = String(a.motivo || "").trim();
       const k = norm_(nome);
@@ -840,13 +840,13 @@ function linhasMedicacao_(r, unidade) {
   if (r.excluido || !med) return [];
   const p = String(r.data || "").split("-");
   const data = p.length === 3 ? new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2])) : "";
-  const linha = (qtd, m, brincos, motivo, categorias) =>
-    [data, r.potreiro, APLICADO_EM[med.modo === "animais" ? "animais" : "lote"], categorias, qtd, Number(m.dose),
+  const linha = (onde, qtd, m, brincos, motivo, categorias) =>
+    [data, r.potreiro, onde, categorias, qtd, Number(m.dose),
       qtd ? Math.round(Number(qtd) * Number(m.dose) * 100) / 100 : "", unidade(m.medicamento), m.medicamento, brincos, motivo, r.registrado_por || "", r.id];
   // Lote: o medicamento pode ter ido só para algumas categorias (qtd = soma delas)
-  if (med.modo !== "animais") return (med.itens || []).map((m) => (m.categorias && m.categorias.length)
-    ? linha(m.qtd || "", m, "", "", m.categorias.join(", ")).map((v, i) => (i === 2 ? "Categorias do lote" : v))
-    : linha(med.qtd || "", m, "", "", "Todas"));
+  const doLote = (med.itens || []).map((m) => (m.categorias && m.categorias.length)
+    ? linha("Categorias do lote", m.qtd || "", m, "", "", m.categorias.join(", "))
+    : linha(APLICADO_EM.lote, med.qtd || "", m, "", "", "Todas"));
   // Animais: junta os que receberam o mesmo medicamento, dose e motivo (brinco é opcional)
   const grupos = {};
   const ordem = [];
@@ -857,12 +857,13 @@ function linhasMedicacao_(r, unidade) {
     if (!b) grupos[k].semBrinco++;
     else if (grupos[k].brincos.indexOf(b) < 0) grupos[k].brincos.push(b);
   }));
-  return ordem.map((k) => {
+  // A mesma recorrida pode ter os dois: primeiro o lote, depois os animais
+  return doLote.concat(ordem.map((k) => {
     const g = grupos[k];
     const sem = g.semBrinco ? (g.semBrinco === 1 ? "1 sem brinco" : g.semBrinco + " sem brinco") : "";
     const txt = g.brincos.join(", ") + (g.brincos.length && sem ? " + " : "") + sem;
-    return linha(g.brincos.length + g.semBrinco, g.m, txt, g.motivo, "");
-  });
+    return linha(APLICADO_EM.animais, g.brincos.length + g.semBrinco, g.m, txt, g.motivo, "");
+  }));
 }
 
 // Refaz as linhas das recorridas gravadas agora, em ordem de data

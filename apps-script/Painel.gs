@@ -154,12 +154,10 @@ function dadosPainel_(nDias) {
   const aplic = (r) => {
     const med = r.medicacao;
     if (!med) return [];
-    if (med.modo === "animais") {
-      const o = [];
-      (med.animais || []).forEach((a) => (a.itens || []).forEach((m) => o.push({ m: m, qtd: 1, lote: false })));
-      return o;
-    }
-    return (med.itens || []).map((m) => ({ m: m, qtd: Number(m.categorias && m.categorias.length ? m.qtd : med.qtd) || 0, lote: true, cats: m.categorias || [] }));
+    // Lote, animais específicos ou os dois na mesma recorrida
+    const o = (med.itens || []).map((m) => ({ m: m, qtd: Number(m.categorias && m.categorias.length ? m.qtd : med.qtd) || 0, lote: true, cats: m.categorias || [] }));
+    (med.animais || []).forEach((a) => (a.itens || []).forEach((m) => o.push({ m: m, qtd: 1, lote: false })));
+    return o;
   };
   const porMed = {};
   base.forEach((r) => aplic(r).forEach((x) => {

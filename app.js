@@ -1565,12 +1565,13 @@ function renderFaltasPainel() {
 }
 
 // =====================================================================
-// Medicamentos (bloco 5): todo o lote ou animais específicos
+// Medicamentos (bloco 5): todo o lote, animais específicos ou os dois na mesma recorrida
 // =====================================================================
 // medicacao = { modo: "lote", qtd, itens: [{ dose, medicamento, categorias?, qtd? }] }
 //          ou { modo: "animais", animais: [{ brinco, motivo, itens: [{ dose, medicamento }] }] }
+// Com os dois, é a do lote mais a lista de animais: { modo: "lote", qtd, itens, animais }
 // No lote, "categorias" só aparece quando o medicamento foi para parte das categorias (qtd = soma delas).
-let medModo = "lote";
+let medModo = "lote"; // aba aberta; ao salvar valem as duas
 // Jeito de informar medicamentos por categoria no lote:
 // "A" (em uso) = escolhe as categorias e depois os medicamentos do grupo;
 // "B" (testada, guardada) = cada linha de medicamento marca as suas categorias. Para voltar a ela, troque para "B".
@@ -1765,6 +1766,13 @@ function mudarModoMed(modo) {
   $("#med-lote").hidden = modo !== "lote";
   $("#med-animais").hidden = modo !== "animais";
   prepararMed();
+  marcarAbasMed();
+}
+// ✓ na aba que já tem dose lançada (a outra aba também é salva)
+function marcarAbasMed() {
+  const tem = (sel) => $$(`${sel} .dose`).some((i) => i.value.trim());
+  $("[data-med-modo=lote]").classList.toggle("tem", tem("#linhas-med-lote"));
+  $("[data-med-modo=animais]").classList.toggle("tem", tem("#lista-med-animais"));
 }
 
 // Garante uma linha em branco em cada modo e mostra quantos animais tem o lote
@@ -1794,8 +1802,8 @@ function preencherMed(med) {
   $("#linhas-med-lote").innerHTML = "";
   $("#lista-med-animais").innerHTML = "";
   if (!med) { ligarBloco("med", false); return; }
-  if (med.modo === "animais") porMotivo(med.animais).forEach((g) => $("#lista-med-animais").appendChild(cartaoMotivo(g)));
-  else if (medOpcao === "B") (med.itens || []).forEach((m) => $("#linhas-med-lote").appendChild(itemMedCat(m)));
+  porMotivo(med.animais).forEach((g) => $("#lista-med-animais").appendChild(cartaoMotivo(g)));
+  if (medOpcao === "B") (med.itens || []).forEach((m) => $("#linhas-med-lote").appendChild(itemMedCat(m)));
   else {
     // Opção A: junta os medicamentos que foram para as mesmas categorias
     const grupos = new Map();
@@ -1830,36 +1838,58 @@ function lerItensMed(box, semDoseIgnora = false) {
   return { itens, erro };
 }
 
+// Lê as duas abas. Se o erro estiver na aba fechada, abre a aba antes de mostrar.
 // qtdConferida: animais contados nesta recorrida (ou null para usar a última lotação)
 function lerMed(qtdConferida) {
-  const msgItens = "Confira os medicamentos: dose (número) e medicamento da lista.";
-  if (medModo === "lote") {
-    const cats = catsDoLote();
-    const itens = [];
-    // Cada bloco (grupo na opção A, linha na opção B) tem seus botões de categoria
-    for (const bloco of $$("#linhas-med-lote > .med-grupo, #linhas-med-lote > .med-item")) {
-      const r = lerItensMed(bloco);
-      if (r.erro) return { erro: r.erro, msg: msgItens };
-      if (!r.itens.length) continue;
-      const box = $(".cats-med", bloco);
-      let extra = {};
-      if (box._sel) {
-        const categorias = catsMarcadas(box);
-        if (!categorias.length) { box.classList.add("erro"); box.scrollIntoView({ block: "center", behavior: "smooth" }); return { erro: box, msg: "Marque a(s) categoria(s) que receberam o medicamento." }; }
-        const soma = categorias.reduce((s, c) => s + (cats.find((x) => mesmoNome(x.categoria, c))?.qtd || 0), 0);
-        const orig = !blocoLigado("animais") && box._orig?.cats === chaveCats(categorias) ? box._orig.qtd : 0;
-        extra = { categorias, qtd: orig || soma || "" };
-      }
-      r.itens.forEach((m) => itens.push({ ...m, ...extra }));
-    }
-    if (!itens.length) return { erro: $("#linhas-med-lote .dose"), msg: "Informe a dose e o medicamento (ou desligue “Medicamentos”)." };
-    const lot = estadoPotreiros().get(norm(potSel))?.lotacao;
-    // Editando só a medicação: vale a quantidade registrada, não a lotação de hoje
-    const antes = editId ? registros.find((x) => x.id === editId) : null;
-    const qtdAntes = antes?.medicacao?.modo !== "animais" && mesmoNome(antes?.potreiro, potSel) ? antes?.medicacao?.qtd || null : null;
-    const qtd = qtdConferida ?? qtdAntes ?? (lot?.lotacao === "conferida" ? totalAnimais(lot) : "");
-    return { med: { modo: "lote", qtd, itens } };
+  const lote = lerMedLote(qtdConferida);
+  const ind = lerMedAnimais();
+  const errado = [["lote", lote], ["animais", ind]].filter(([, r]) => r.erro).sort(([m]) => (m === medModo ? -1 : 1))[0];
+  if (errado) {
+    if (errado[0] !== medModo) mudarModoMed(errado[0]);
+    errado[1].erro.scrollIntoView({ block: "center", behavior: "smooth" });
+    return errado[1];
   }
+  if (!lote.itens.length && !ind.animais.length) {
+    return medModo === "lote" ? { erro: $("#linhas-med-lote .dose"), msg: "Informe a dose e o medicamento (ou desligue “Medicamentos”)." }
+      : { erro: $("#lista-med-animais .combo-in"), msg: "Informe o motivo e os medicamentos (ou desligue “Medicamentos”)." };
+  }
+  const med = !lote.itens.length ? { modo: "animais", animais: ind.animais }
+    : { modo: "lote", qtd: lote.qtd, itens: lote.itens, ...(ind.animais.length ? { animais: ind.animais } : {}) };
+  // Uma célula da planilha aceita até 50 mil caracteres
+  if (ind.animais.length && JSON.stringify(med).length > 45000) {
+    mudarModoMed("animais");
+    return { erro: $("#lista-med-animais .n-trat"), msg: "Muitos animais numa recorrida só: divida em dois registros." };
+  }
+  return { med };
+}
+const MSG_ITENS_MED = "Confira os medicamentos: dose (número) e medicamento da lista.";
+function lerMedLote(qtdConferida) {
+  const cats = catsDoLote();
+  const itens = [];
+  // Cada bloco (grupo na opção A, linha na opção B) tem seus botões de categoria
+  for (const bloco of $$("#linhas-med-lote > .med-grupo, #linhas-med-lote > .med-item")) {
+    const r = lerItensMed(bloco);
+    if (r.erro) return { erro: r.erro, msg: MSG_ITENS_MED };
+    if (!r.itens.length) continue;
+    const box = $(".cats-med", bloco);
+    let extra = {};
+    if (box._sel) {
+      const categorias = catsMarcadas(box);
+      if (!categorias.length) { return { erro: box, msg: "Marque a(s) categoria(s) que receberam o medicamento." }; }
+      const soma = categorias.reduce((s, c) => s + (cats.find((x) => mesmoNome(x.categoria, c))?.qtd || 0), 0);
+      const orig = !blocoLigado("animais") && box._orig?.cats === chaveCats(categorias) ? box._orig.qtd : 0;
+      extra = { categorias, qtd: orig || soma || "" };
+    }
+    r.itens.forEach((m) => itens.push({ ...m, ...extra }));
+  }
+  const lot = estadoPotreiros().get(norm(potSel))?.lotacao;
+  // Editando só a medicação: vale a quantidade registrada, não a lotação de hoje
+  const antes = editId ? registros.find((x) => x.id === editId) : null;
+  const qtdAntes = antes?.medicacao?.modo !== "animais" && mesmoNome(antes?.potreiro, potSel) ? antes?.medicacao?.qtd || null : null;
+  const qtd = qtdConferida ?? qtdAntes ?? (lot?.lotacao === "conferida" ? totalAnimais(lot) : "");
+  return { qtd, itens };
+}
+function lerMedAnimais() {
   const animais = [];
   for (const c of $$("#lista-med-animais .med-animal")) {
     const mInp = $(".med-animal-cab .combo-in", c);
@@ -1868,7 +1898,7 @@ function lerMed(qtdConferida) {
     if (!motivo && !r.itens.length && !r.erro) continue; // cartão em branco
     if (!motivo) return { erro: mInp, msg: "Informe o motivo do tratamento." };
     $(".med-corpo", c).hidden = false;
-    if (r.erro) return { erro: r.erro, msg: msgItens };
+    if (r.erro) return { erro: r.erro, msg: MSG_ITENS_MED };
     if (!r.itens.length) return { erro: c.querySelector(".dose") || mInp, msg: `Informe a dose de pelo menos um medicamento (${motivo}).` };
     const nInp = $(".n-trat", c);
     const n = numero(nInp.value);
@@ -1880,20 +1910,15 @@ function lerMed(qtdConferida) {
     // Os com brinco primeiro; um item por animal
     [...brincos.filter(Boolean), ...brincos.filter((b) => !b)].forEach((brinco) => animais.push({ brinco, motivo, itens: r.itens }));
   }
-  if (!animais.length) return { erro: $("#lista-med-animais .combo-in"), msg: "Informe o motivo e os medicamentos (ou desligue “Medicamentos”)." };
-  // Uma célula da planilha aceita até 50 mil caracteres
-  if (JSON.stringify(animais).length > 45000) return { erro: $("#lista-med-animais .n-trat"), msg: "Muitos animais numa recorrida só: divida em dois registros." };
-  return { med: { modo: "animais", animais } };
+  return { animais };
 }
 
 // Medicação no cartão: uma linha por grupo, primeiro quem recebeu e depois os medicamentos
 function htmlMed(med) {
   const itens = (l) => l.map((m) => `${fmtDose(m.dose)} ${unidadeDe(m.medicamento)} ${m.medicamento}`).join(" · ");
   const linha = (tit, l, extra = "") => `<div class="reg-med"><b>${esc(tit)}:</b> ${esc(itens(l))}${extra ? ` <small>${esc(extra)}</small>` : ""}</div>`;
-  if (med.modo === "animais") {
-    return porMotivo(med.animais).map((g) => linha(`${g.motivo || "Sem motivo"} (${fmtNum(g.n)} ${g.n > 1 ? "animais" : "animal"})`, g.itens,
+  const ind = porMotivo(med.animais).map((g) => linha(`${g.motivo || "Sem motivo"} (${fmtNum(g.n)} ${g.n > 1 ? "animais" : "animal"})`, g.itens,
       g.brincos.length ? `brinco${g.brincos.length > 1 ? "s" : ""} ${g.brincos.join(", ")}${g.n > g.brincos.length ? ` + ${g.n - g.brincos.length} sem brinco` : ""}` : "")).join("");
-  }
   const grupos = new Map();
   (med.itens || []).forEach((m) => {
     const cats = m.categorias?.length ? m.categorias : null;
@@ -1901,7 +1926,7 @@ function htmlMed(med) {
     if (!grupos.has(k)) grupos.set(k, { tit: cats ? cats.join(", ") : "Todo o lote", qtd: cats ? m.qtd : med.qtd, itens: [] });
     grupos.get(k).itens.push(m);
   });
-  return [...grupos.values()].map((g) => linha(g.tit + (g.qtd ? ` (${fmtNum(g.qtd)})` : ""), g.itens)).join("");
+  return [...grupos.values()].map((g) => linha(g.tit + (g.qtd ? ` (${fmtNum(g.qtd)})` : ""), g.itens)).join("") + ind;
 }
 
 // =====================================================================
@@ -2713,6 +2738,8 @@ function ligarEventos() {
   $("#btn-tem").addEventListener("click", () => marcarTemMineral(!temMineral));
   $("#chave-med").addEventListener("click", () => ligarBloco("med", !blocoLigado("med")));
   $$("[data-med-modo]").forEach((b) => b.addEventListener("click", () => mudarModoMed(b.dataset.medModo)));
+  $("#corpo-med").addEventListener("input", marcarAbasMed);
+  $("#corpo-med").addEventListener("click", () => setTimeout(marcarAbasMed, 0)); // linha ou cartão removido
   $("#add-med-lote").addEventListener("click", () => { const l = novoItemLote(); $("#linhas-med-lote").appendChild(l); if (medOpcao === "B") l.querySelector(".dose").focus(); });
   $("#linhas-med-lote").addEventListener("click", (e) => {
     const chip = e.target.closest("[data-cat-med], [data-cat-todas]");

@@ -41,6 +41,8 @@ dá para digitar outro ou mais de um separado por vírgula). O Tipo alimenta a s
 "Animal(is) específico(s)", a pessoa escolhe o motivo e já aparecem esses medicamentos; só são registrados os que
 receberem dose. Depois informa quantos animais foram tratados e, se quiser, os brincos. A aba é criada sozinha com os
 motivos já lançados. Motivo novo incluído pelo app vira uma coluna, para completar os medicamentos na planilha.
+**Medicação do lote e de animais juntas**: a mesma recorrida pode ter as duas; no app, as duas abas são salvas. Na aba
+Medicações, cada uma vira as suas linhas ("Todo o lote" ou "Categorias do lote", e "Animal específico").
 **Usuarios**: a coluna **Iniciais** (até 3 letras) aparece no app num ícone ao lado de "sincronizado", nos
 Registros. A cor segue a ordem das linhas da aba.
 **Local do registro**: no fim da aba Recorridas, quatro colunas dizem onde a pessoa estava ao salvar: coordenadas,

@@ -245,6 +245,7 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--p
 .med-cab { display: grid; grid-template-columns: 96px 1fr 36px; gap: 8px; font-size: .78rem; color: var(--muted); font-weight: 700; margin-bottom: 4px; }
 .linha-med { grid-template-columns: 96px 1fr 36px; }
 .linha-med .btn-x { width: 36px; }
+.seg button.tem::after { content: " ✓"; color: #3d7a45; }
 /* Categorias que recebem o medicamento */
 .cats-med { display: flex; flex-wrap: wrap; gap: 6px; }
 .cats-med button { background: #fff; border: 1px solid var(--line); border-radius: 999px; padding: 5px 11px; font-size: .85rem; color: var(--muted); min-height: 34px; }
