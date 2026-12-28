@@ -1683,7 +1683,8 @@ function catsDoLote() {
   return lot?.lotacao === "conferida" ? (lot.animais || []).map((a) => ({ categoria: a.categoria, qtd: Number(a.qtd) })) : [];
 }
 
-// Botões de categoria (sel = null marca todas)
+// Botões de categoria (sel = null marca todas). A escolha fica guardada em box._sel: a lista de botões
+// pode mudar (na edição, ou quando os animais do bloco 2 mudam) sem perder quem recebeu o medicamento.
 function chipsCat(sel = null) {
   const d = document.createElement("div");
   d.className = "cats-med";
@@ -1691,6 +1692,7 @@ function chipsCat(sel = null) {
   return d;
 }
 function desenharChips(box, sel) {
+  box._sel = sel;
   const cats = catsDoLote();
   (sel || []).forEach((c) => { if (!cats.some((x) => mesmoNome(x.categoria, c))) cats.push({ categoria: c }); });
   if (!cats.length) { box.innerHTML = `<span class="muted-s">Sem categorias registradas: vale para todo o lote.</span>`; return; }
@@ -1708,13 +1710,15 @@ function clicarChip(b) {
     $$("[data-cat-med]", box).forEach((x) => x.setAttribute("aria-pressed", String(ligar)));
   } else b.setAttribute("aria-pressed", String(b.getAttribute("aria-pressed") !== "true"));
   $("[data-cat-todas]", box)?.setAttribute("aria-pressed", String(todasMarcadas(box)));
+  box._sel = todasMarcadas(box) && catsDoLote().length ? null : catsMarcadas(box);
   box.classList.remove("erro");
 }
 // Quando os animais do bloco 2 mudam, refaz os botões mantendo o que estava marcado
 function atualizarCatsMed() {
-  $$("#linhas-med-lote .cats-med").forEach((box) => desenharChips(box, todasMarcadas(box) ? null : catsMarcadas(box)));
+  $$("#linhas-med-lote .cats-med").forEach((box) => desenharChips(box, box._sel));
 }
 
+const chaveCats = (cats) => cats.map(norm).sort().join("|");
 // Opção A: grupo de categorias com seus medicamentos
 function grupoMed(g = {}) {
   const d = document.createElement("div");
@@ -1725,15 +1729,19 @@ function grupoMed(g = {}) {
     <div class="linhas linhas-med"></div>
     <div class="linha-acoes"><button type="button" class="btn-mais btn-mais-s" data-add-med aria-label="Adicionar medicamento">+</button>
       <span class="muted-s">Outro medicamento para estas categorias</span></div>`;
-  d.insertBefore(chipsCat(g.categorias ?? null), d.children[1]);
+  const chips = chipsCat(g.categorias ?? null);
+  // Na edição: quantos animais tinham recebido (vale se os animais não forem conferidos de novo)
+  if (g.categorias?.length && g.qtd) chips._orig = { cats: chaveCats(g.categorias), qtd: g.qtd };
+  d.insertBefore(chips, d.children[1]);
   (g.itens?.length ? g.itens : [{}]).forEach((m) => d.querySelector(".linhas-med").appendChild(linhaMed(m)));
   return d;
 }
 // Novo grupo já vem com as categorias que ainda não estão em nenhum grupo
 function novoGrupoMed() {
   const usadas = $$("#linhas-med-lote .cats-med").flatMap(catsMarcadas);
-  const resto = catsDoLote().map((c) => c.categoria).filter((c) => !usadas.some((u) => mesmoNome(u, c)));
-  return grupoMed({ categorias: $$("#linhas-med-lote .med-grupo").length ? resto : null });
+  const cats = catsDoLote();
+  const resto = cats.map((c) => c.categoria).filter((c) => !usadas.some((u) => mesmoNome(u, c)));
+  return grupoMed({ categorias: $$("#linhas-med-lote .med-grupo").length && resto.length < cats.length ? resto : null });
 }
 
 // Opção B: linha de dose + medicamento com as categorias embaixo
@@ -1793,7 +1801,7 @@ function preencherMed(med) {
     const grupos = new Map();
     (med.itens || []).forEach((m) => {
       const k = (m.categorias || []).map(norm).sort().join("|");
-      if (!grupos.has(k)) grupos.set(k, { categorias: m.categorias?.length ? m.categorias : null, itens: [] });
+      if (!grupos.has(k)) grupos.set(k, { categorias: m.categorias?.length ? m.categorias : null, qtd: m.qtd, itens: [] });
       grupos.get(k).itens.push(m);
     });
     grupos.forEach((g) => $("#linhas-med-lote").appendChild(grupoMed(g)));
@@ -1835,17 +1843,21 @@ function lerMed(qtdConferida) {
       if (!r.itens.length) continue;
       const box = $(".cats-med", bloco);
       let extra = {};
-      if (!todasMarcadas(box)) {
+      if (box._sel) {
         const categorias = catsMarcadas(box);
         if (!categorias.length) { box.classList.add("erro"); box.scrollIntoView({ block: "center", behavior: "smooth" }); return { erro: box, msg: "Marque a(s) categoria(s) que receberam o medicamento." }; }
         const soma = categorias.reduce((s, c) => s + (cats.find((x) => mesmoNome(x.categoria, c))?.qtd || 0), 0);
-        extra = { categorias, qtd: soma || "" };
+        const orig = !blocoLigado("animais") && box._orig?.cats === chaveCats(categorias) ? box._orig.qtd : 0;
+        extra = { categorias, qtd: orig || soma || "" };
       }
       r.itens.forEach((m) => itens.push({ ...m, ...extra }));
     }
     if (!itens.length) return { erro: $("#linhas-med-lote .dose"), msg: "Informe a dose e o medicamento (ou desligue “Medicamentos”)." };
     const lot = estadoPotreiros().get(norm(potSel))?.lotacao;
-    const qtd = qtdConferida ?? (lot?.lotacao === "conferida" ? totalAnimais(lot) : "");
+    // Editando só a medicação: vale a quantidade registrada, não a lotação de hoje
+    const antes = editId ? registros.find((x) => x.id === editId) : null;
+    const qtdAntes = antes?.medicacao?.modo !== "animais" && mesmoNome(antes?.potreiro, potSel) ? antes?.medicacao?.qtd || null : null;
+    const qtd = qtdConferida ?? qtdAntes ?? (lot?.lotacao === "conferida" ? totalAnimais(lot) : "");
     return { med: { modo: "lote", qtd, itens } };
   }
   const animais = [];
